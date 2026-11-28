@@ -83,6 +83,7 @@ final class WP_Seed_Pixel_Job_Store {
         global $wpdb;
         return $wpdb->get_row($wpdb->prepare('SELECT * FROM ' . self::table('jobs') . " WHERE id=%d AND kind IN ('plan','simulation','replace','retire','convert')", $id), ARRAY_A);
     }
+    public static function import_job($id){global $wpdb;return $wpdb->get_row($wpdb->prepare('SELECT * FROM '.self::table('jobs')." WHERE id=%d AND kind='png_import'",$id),ARRAY_A);}
     public static function item($id) { global $wpdb; return $wpdb->get_row($wpdb->prepare('SELECT * FROM ' . self::table('items') . ' WHERE id=%d', $id), ARRAY_A); }
 
     /** A live SQL session fences takeover even during an expensive stage. Never renew a foreign token. */
@@ -105,6 +106,10 @@ final class WP_Seed_Pixel_Job_Store {
             $count = $wpdb->get_var('SELECT COUNT(*) FROM ' . self::table('jobs') . " WHERE kind IN ('replace','retire','convert')");
             if ($wpdb->last_error || $count === null) { return new WP_Error('STORE_FAILED'); }
             if ((int) $count >= self::MAX_STORAGE_JOBS) { return new WP_Error('HISTORY_FULL'); }
+        }
+        if (in_array($kind, array('replace', 'retire'), true) && class_exists('WP_Seed_Pixel_Retention')) {
+            $policy = WP_Seed_Pixel_Retention::freeze($policy);
+            if (is_wp_error($policy)) { return $policy; }
         }
         $values = array('kind' => $kind, 'status' => 'queued', 'source_id' => $source, 'total' => $total,
             'actor' => get_current_user_id(), 'created' => time(), 'updated' => time(), 'schema_version' => self::SCHEMA,
@@ -134,6 +139,9 @@ final class WP_Seed_Pixel_Job_Store {
             'recovery_required' => array('switch_intent', 'switched', 'verified', 'needs_review', 'rolled_back'));
         if (class_exists('WP_Seed_Pixel_Metadata_Graph_Transaction') && WP_Seed_Pixel_Metadata_Graph_Transaction::is_item($item)
             && in_array($item['stage'], array('queued','preparing','ready'), true) && $stage === 'recovery_required') { $allowed[$item['stage']][] = 'recovery_required'; }
+        if (class_exists('WP_Seed_Pixel_Metadata_Graph_Transaction') && WP_Seed_Pixel_Metadata_Graph_Transaction::is_item($item)
+            && (json_decode($item['data'],true)['approved_png_authorization']['mode']??'')==='production'
+            && in_array($item['stage'],array('failed','needs_review'),true) && $stage==='recovery_required') { $allowed[$item['stage']][]='recovery_required'; }
         if (!in_array($stage, $allowed[$item['stage']] ?? array(), true)) { return new WP_Error('CLAIM_CONFLICT'); }
         $journal = json_decode((string) $item['journal'], true) ?: array('events' => array(), 'dropped' => 0);
         unset($journal['checksum']);

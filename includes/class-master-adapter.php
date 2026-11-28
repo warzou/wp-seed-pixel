@@ -76,6 +76,9 @@ final class WP_Seed_Pixel_Master_Adapter {
                     if (!$file || !in_array($key === '_seed_pixel_manifest' ? 'pixel_current' : 'pixel_history', $file['roles'], true)
                         || ($resource['sha256'] ?? null) !== $file['sha256'] || ($resource['bytes'] ?? null) !== $file['bytes']) { return new WP_Error('METADATA_CONFLICT'); }
                     $image = @getimagesize($path);
+                    if (($plan['operation'] ?? '') === 'approved_png' && isset($plan['files'][$relative])) {
+                        $image = array($plan['files'][$relative]['before_width'], $plan['files'][$relative]['before_height']);
+                    }
                     if (!$image || ($resource['width'] ?? null) !== $image[0] || ($resource['height'] ?? null) !== $image[1]
                         || (isset($resource['relative']) && $resource['relative'] !== $relative)) { return new WP_Error('METADATA_CONFLICT'); }
                     if ($key === '_seed_pixel_manifest' && ($resource['kind'] ?? '') === 'master' && ($relative !== $before['relative'] || ($resource['width'] ?? null) !== $before['width'] || ($resource['height'] ?? null) !== $before['height'])) { return new WP_Error('METADATA_CONFLICT'); }
@@ -83,6 +86,9 @@ final class WP_Seed_Pixel_Master_Adapter {
                         $entry = $plan['files'][$relative] ?? null;
                         if (!$entry || $entry['before_sha256'] !== $file['sha256'] || $entry['before_bytes'] !== $file['bytes'] || $entry['roles'] !== $file['roles']) { return new WP_Error('METADATA_GRAPH_CHANGED'); }
                         $resource['sha256'] = $entry['after_sha256']; $resource['bytes'] = $entry['after_bytes'];
+                        if (($plan['operation'] ?? '') === 'approved_png') {
+                            $resource['width'] = $entry['width']; $resource['height'] = $entry['height'];
+                        }
                     }
                 }
                 unset($resource);
@@ -114,7 +120,24 @@ final class WP_Seed_Pixel_Master_Adapter {
         return $meta;
     }
 
+    /** Preserve native mappings and foreign keys; update only the replaced graph's witnesses. */
+    public static function approved_metadata(array $before, array $plan) {
+        $meta = maybe_unserialize($before['rows']['_wp_attachment_metadata'][0] ?? '');
+        $master = $plan['files'][$before['relative']] ?? null;
+        if (!is_array($meta) || !$master || ($meta['file'] ?? null) !== $before['relative']) { return new WP_Error('NOT_SUPPORTED'); }
+        $meta['width'] = $master['width']; $meta['height'] = $master['height']; $meta['filesize'] = $master['after_bytes'];
+        $base = dirname($before['relative']); $base = $base === '.' ? '' : $base . '/';
+        foreach ($meta['sizes'] ?? array() as $name => $size) {
+            $entry = $plan['files'][$base . ($size['file'] ?? '')] ?? null;
+            if (!$entry) { return new WP_Error('NOT_SUPPORTED'); }
+            $meta['sizes'][$name]['width'] = $entry['width']; $meta['sizes'][$name]['height'] = $entry['height'];
+            $meta['sizes'][$name]['filesize'] = $entry['after_bytes'];
+        }
+        return $meta;
+    }
+
     public static function observe(array $record) {
+        if(isset($record['generation'])){return self::generation_observe($record);}
         $before = $record['before']; $path = self::path($before);
         if (is_wp_error($path)) { return new WP_Error('SOURCE_MISSING'); }
         $fresh = self::snapshot($before['attachment_id'], true, isset($record['graph_version']));
@@ -157,6 +180,7 @@ final class WP_Seed_Pixel_Master_Adapter {
 
     public static function reconcile(array $record, $restore = false) {
         if (!WP_Seed_Pixel_Authority::valid(0) || !WP_Seed_Pixel_Authority::valid((int) $record['before']['attachment_id'])) { return new WP_Error('LOCKED'); }
+        if(isset($record['generation'])){return self::generation_reconcile($record,$restore);}
         global $wpdb;
         $before = $record['before']; $id = $before['attachment_id'];
         $observed = self::observe($record); if (is_wp_error($observed)) { return $observed; }
@@ -194,5 +218,79 @@ final class WP_Seed_Pixel_Master_Adapter {
         } catch (Throwable $e) { $wpdb->query('ROLLBACK'); return new WP_Error($e->getMessage()); }
         wp_cache_delete($id, 'post_meta'); clean_post_cache($id);
         return self::observe($record);
+    }
+
+    private static function generation_rows(array $r) {
+        $rows=$r['before']['rows'];$id=$r['before']['attachment_id'];$g=$r['generation'];
+        $rows['_wp_attached_file']=array($g['files'][$r['before']['relative']]);
+        $rows['_wp_attachment_metadata']=array(maybe_serialize($r['after']));
+        $rows['_seed_pixel_master_state']=array(maybe_serialize($r['witness']));
+        $references=self::graph_reference_rows($r['before']);if(is_wp_error($references)){return $references;}
+        // Historical generations stay at their old, immutable URLs.
+        if($rows['_seed_pixel_manifest']){
+            $m=maybe_unserialize($rows['_seed_pixel_manifest'][0]);$root=trailingslashit(wp_upload_dir(null,false)['basedir']);
+            foreach($m['files'] as &$f){
+                $old=$f['relative']??substr($f['path'],strlen($root));$e=$r['graph_plan']['files'][$old]??null;
+                if(!$e||!isset($g['files'][$old])){return new WP_Error('METADATA_CONFLICT');}
+                if(isset($f['relative'])){$f['relative']=$g['files'][$old];}if(isset($f['path'])){$f['path']=$root.$g['files'][$old];}
+                $f['sha256']=$e['after_sha256'];$f['bytes']=$e['after_bytes'];$f['width']=$e['width'];$f['height']=$e['height'];
+            }unset($f);$m['master_sha256']=$r['candidate']['sha256'];$m['master_bytes']=$r['candidate']['bytes'];
+            $rows['_seed_pixel_manifest']=array(maybe_serialize($m));
+        }
+        return $rows;
+    }
+
+    private static function generation_current($id,$locked=false) {
+        global $wpdb;$rows=array_fill_keys(self::KEYS,array());
+        $sql=$wpdb->prepare("SELECT meta_id,meta_key,meta_value FROM {$wpdb->postmeta} WHERE post_id=%d AND meta_key IN (".implode(',',array_fill(0,count(self::KEYS),'%s')).") ORDER BY meta_id".($locked?' FOR UPDATE':''),array_merge(array((int)$id),self::KEYS));
+        $result=$wpdb->get_results($sql,ARRAY_A);if($wpdb->last_error||!is_array($result)){return new WP_Error('STORE_FAILED');}
+        foreach($result as $row){$rows[$row['meta_key']][]=$row['meta_value'];if(count($rows[$row['meta_key']])>1){return new WP_Error('METADATA_CONFLICT');}}
+        return array('values'=>$rows,'records'=>$result);
+    }
+
+    private static function generation_observe(array $r) {
+        $after=self::generation_rows($r);if(is_wp_error($after)){return $after;}
+        $current=self::generation_current($r['before']['attachment_id']);if(is_wp_error($current)){return $current;}
+        $old=$current['values']===$r['before']['rows'];$new=$current['values']===$after;
+        $post=get_post($r['before']['attachment_id']);
+        if((!$old&&!$new)||!$post||$post->guid!==$r['before']['guid']||$post->post_mime_type!==$r['before']['mime']){return new WP_Error('METADATA_CONFLICT');}
+        return array('hash'=>$new?$r['candidate']['sha256']:$r['before']['sha256'],'meta_after'=>$new,'witness_after'=>$new,'references_after'=>$new,
+            'meta_before'=>$old,'witness_before'=>$old,'references_before'=>$old);
+    }
+
+    private static function generation_reconcile(array $r,$restore) {
+        global $wpdb;$id=$r['before']['attachment_id'];
+        if(!self::transactional()){return new WP_Error('UNSUPPORTED_STORAGE');}
+        $after=self::generation_rows($r);if(is_wp_error($after)){return $after;}$desired=$restore?$r['before']['rows']:$after;
+        if(apply_filters('wp_update_attachment_metadata',maybe_unserialize($desired['_wp_attachment_metadata'][0]),$id)!==maybe_unserialize($desired['_wp_attachment_metadata'][0])){return new WP_Error('METADATA_CONFLICT');}
+        if($wpdb->query('START TRANSACTION')===false){return new WP_Error('STORE_FAILED');}
+        try{
+            $post=$wpdb->get_row($wpdb->prepare("SELECT post_type,post_status,post_mime_type,guid FROM {$wpdb->posts} WHERE ID=%d FOR UPDATE",$id),ARRAY_A);
+            if(!$post||$post['post_type']!=='attachment'||$post['post_status']==='trash'||$post['post_mime_type']!==$r['before']['mime']||$post['guid']!==$r['before']['guid']){throw new RuntimeException('SOURCE_CHANGED');}
+            $current=self::generation_current($id,true);if(is_wp_error($current)){throw new RuntimeException($current->get_error_code());}
+            if($current['values']!==$r['before']['rows']&&$current['values']!==$after){throw new RuntimeException('METADATA_CONFLICT');}
+            $by_key=array();foreach($current['records'] as $row){$by_key[$row['meta_key']]=$row;}
+            $n=0;
+            foreach(self::KEYS as $key){
+                if($current['values'][$key]===$desired[$key]){continue;}$old=$by_key[$key]??null;
+                if(!$desired[$key]){$ok=$wpdb->delete($wpdb->postmeta,array('meta_id'=>$old['meta_id']));}
+                elseif(!$old){$ok=$wpdb->insert($wpdb->postmeta,array('post_id'=>$id,'meta_key'=>$key,'meta_value'=>$desired[$key][0]));}
+                else{$ok=$wpdb->update($wpdb->postmeta,array('meta_value'=>$desired[$key][0]),array('meta_id'=>$old['meta_id'],'meta_value'=>$old['meta_value']));}
+                if($ok!==1){throw new RuntimeException('STORE_FAILED');}
+                do_action('wp_seed_pixel_metadata_graph_boundary','generation_metadata_row_'.++$n,(int)$r['item_id']);
+            }
+            // Both generations must remain complete before the only reference commit.
+            foreach($r['graph_plan']['files'] as $old=>$e){
+                foreach(array($old=>array($e['before_sha256'],$e['before_bytes']),$r['generation']['files'][$old]=>array($e['after_sha256'],$e['after_bytes'])) as $relative=>$expected){
+                    if($restore&&str_starts_with($relative,$r['generation']['relative'].'/')&&!is_file(wp_upload_dir(null,false)['basedir'].'/'.$relative)){continue;}
+                    $path=WP_Seed_Pixel_Files::path(wp_upload_dir(null,false)['basedir'].'/'.$relative);
+                    if(is_wp_error($path)||is_link($path)||lstat($path)['nlink']!==1||filesize($path)!==$expected[1]||hash_file('sha256',$path)!==$expected[0]){throw new RuntimeException('SOURCE_CHANGED');}
+                }
+            }
+            if(!WP_Seed_Pixel_Authority::valid_all()||$wpdb->query('COMMIT')===false){throw new RuntimeException('STORE_FAILED');}
+            do_action('wp_seed_pixel_metadata_graph_boundary','after_generation_sql_commit',(int)$r['item_id']);
+        }catch(Throwable $error){$wpdb->query('ROLLBACK');return new WP_Error($error->getMessage());}
+        wp_cache_delete($id,'post_meta');clean_post_cache($id);
+        return self::generation_observe($r);
     }
 }

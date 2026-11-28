@@ -30,7 +30,12 @@ final class WP_Seed_Pixel_Media {
             if (($future['reason'] ?? '') === 'NO_BENEFIT') { return 'no_benefit'; }
             if (($future['reason'] ?? '') === 'EXCLUDED_BY_POLICY') { return 'excluded'; }
             if (($future['state'] ?? '') === 'review') { return 'failed'; }
-            if (($future['state'] ?? '') === 'awaiting_metadata') { return 'pending'; }
+            if (($future['state'] ?? '') === 'analyzed') { return 'analyzed'; }
+            if (($future['state'] ?? '') === 'awaiting_metadata') {
+                $settings=WP_Seed_Pixel_Future_Uploads::settings();
+                if($settings['mode']==='analyze'&&$settings['generation']===($future['generation']??'')){return 'analysis_pending';}
+                return 'pending';
+            }
         }
         $job = get_post_meta($id, '_seed_pixel_job', true);
         $manifest = WP_Seed_Pixel_Store::manifest($id);
@@ -67,6 +72,8 @@ final class WP_Seed_Pixel_Media {
             'unsupported' => __('Unsupported format', 'wp-seed-pixel'),
             'failed' => __('Optimization unavailable', 'wp-seed-pixel'),
             'pending' => __('Waiting for automatic processing', 'wp-seed-pixel'),
+            'analysis_pending' => __('Waiting for analysis only', 'wp-seed-pixel'),
+            'analyzed' => __('Analyzed; no replacement requested', 'wp-seed-pixel'),
             'processing' => __('Processing', 'wp-seed-pixel'),
         );
         return isset($labels[$state]) ? $labels[$state] : __('Not optimized', 'wp-seed-pixel');
@@ -74,7 +81,7 @@ final class WP_Seed_Pixel_Media {
 
     public static function button($id) {
         if (!in_array(get_post_mime_type($id), array('image/jpeg', 'image/png'), true) || !current_user_can('manage_options') || !current_user_can('edit_post', $id)
-            || in_array(self::state($id), array('master_optimized', 'processing', 'pending', 'unsupported_profile'), true)) {
+            || in_array(self::state($id), array('master_optimized', 'processing', 'pending', 'analysis_pending', 'unsupported_profile'), true)) {
             return '';
         }
         $label = self::state($id) === 'failed' ? __('Retry', 'wp-seed-pixel') : __('Optimize this image', 'wp-seed-pixel');
@@ -93,9 +100,65 @@ final class WP_Seed_Pixel_Media {
         return $wpdb->get_row($wpdb->prepare('SELECT * FROM ' . WP_Seed_Pixel_Job_Store::table('items') . " WHERE attachment_id=%d AND kind='operation' AND action='replace' ORDER BY id DESC LIMIT 1", $id), ARRAY_A);
     }
 
+    private static function approved_png_panel($id) {
+        if ((int) $id !== 6841 || get_post_mime_type($id) !== 'image/png'
+            || !current_user_can('manage_options') || !current_user_can('edit_post', $id)) { return ''; }
+        $candidate = WP_Seed_Pixel_Workflow::approved_png_candidate($id);
+        $path = get_attached_file($id, true);
+        $safe = is_string($path) && !is_wp_error(WP_Seed_Pixel_Files::path($path)) && is_file($path);
+        $info = $safe ? @getimagesize($path) : false;
+        $sha = $safe ? hash_file('sha256', $path) : false;
+        $available = !is_wp_error($candidate) && $info && $sha && hash_equals(WP_Seed_Pixel_Approved_PNG::SOURCE_SHA256, $sha)
+            && !get_post_meta($id, '_seed_pixel_master_state', true)
+            && !in_array(self::state($id), array('processing', 'pending'), true);
+        ob_start(); ?>
+        <details class="pixel-approved-png-consent">
+            <summary><?php esc_html_e('Remplacer par un PNG optimisé', 'wp-seed-pixel'); ?></summary>
+            <dl class="pixel-media-comparison">
+                <div><dt><?php esc_html_e('Original actuel', 'wp-seed-pixel'); ?></dt><dd><?php echo esc_html($info ? sprintf('%d × %d · %s (%d octets)', $info[0], $info[1], size_format(filesize($path), 2), filesize($path)) : __('Indisponible', 'wp-seed-pixel')); ?></dd></div>
+                <div><dt><?php esc_html_e('PNG approuvé', 'wp-seed-pixel'); ?></dt><dd><?php echo esc_html('750 × 937 · ' . size_format(276596, 2) . ' (276596 octets)'); ?></dd></div>
+            </dl>
+            <p><?php esc_html_e('Ce remplacement avec perte réduit la résolution à 750 × 937 et la palette à 64 couleurs. Les métadonnées facultatives, dont la provenance, sont supprimées. Les tailles PNG associées sont régénérées depuis le candidat approuvé.', 'wp-seed-pixel'); ?></p>
+            <p><?php esc_html_e('Le média et ses URL sont conservés. Une récupération privée du master et de ses tailles associées est conservée pour restauration. Sa suppression définitive reste une action séparée après vérification.', 'wp-seed-pixel'); ?></p>
+            <?php if (!$available) { ?>
+                <p role="status"><?php echo esc_html(is_wp_error($candidate) ? WP_Seed_Pixel_Workflow::message($candidate->get_error_code()) : __('Remplacement indisponible pour ce média dans son état actuel.', 'wp-seed-pixel')); ?></p>
+                <p><?php esc_html_e('Candidat préapprouvé uniquement, configuré côté serveur pour ce média. Aucun sélecteur privé sûr n’est disponible ; aucun téléversement ni nouveau média ne sera créé.', 'wp-seed-pixel'); ?></p>
+            <?php } ?>
+            <?php if ($sha === WP_Seed_Pixel_Approved_PNG::SOURCE_SHA256) { ?>
+                <p><button type="button" class="button pixel-regenerate" data-id="6841" data-operation="approved_png_preflight"><?php esc_html_e('Afficher le précontrôle', 'wp-seed-pixel'); ?></button><span class="pixel-media-status" role="status" aria-live="polite"></span></p>
+                <textarea class="pixel-authorization-draft" rows="12" readonly hidden aria-label="Précontrôle de l’autorisation PNG" style="width:100%"></textarea>
+            <?php } ?>
+            <p><label><input type="checkbox" class="pixel-approved-png-approval" <?php disabled(!$available); ?>> <?php esc_html_e('J’accepte la perte visuelle, les 64 couleurs, la suppression des métadonnées facultatives et la réduction à 750 × 937 pour ce PNG uniquement.', 'wp-seed-pixel'); ?></label></p>
+            <p><button type="button" class="button pixel-regenerate" data-id="<?php echo (int) $id; ?>" data-operation="approved_png_start" data-available="<?php echo $available ? '1' : '0'; ?>" data-source-sha256="<?php echo esc_attr($sha ?: ''); ?>" disabled><?php esc_html_e('Remplacer par un PNG optimisé', 'wp-seed-pixel'); ?></button><span class="pixel-media-status" role="status" aria-live="polite"></span></p>
+        </details>
+        <?php return ob_get_clean();
+    }
+
     public static function details($id) {
+        $manual = WP_Seed_Pixel_PNG_Import::manual_eligible($id)
+            ? '<p><a class="button" href="'.esc_url(add_query_arg(array('page'=>'pixel-png-import','attachment_id'=>$id),admin_url('upload.php'))).'">'.esc_html__('Préparer un PNG optimisé','wp-seed-pixel').'</a></p>' : '';
+        if($manual){
+            $v=get_post_meta($id,WP_Seed_Pixel_PNG_Import::META,true);
+            $future=get_post_meta($id,WP_Seed_Pixel_Future_Uploads::META,true);
+            if((is_array($v)&&WP_Seed_Pixel_PNG_Import::automatic($v))||!empty($future['auto_requested'])){
+                $state=$v['state']??$future['state']??'';
+                if(!is_array($v)&&($future['generation']??null)!==WP_Seed_Pixel_Future_Uploads::settings()['generation']){$state='cancelled';}
+                $labels=array('awaiting_metadata'=>'En attente d’analyse','queued'=>'Analyse','preparing'=>'Optimisation en cours',
+                    'awaiting_confirmation'=>'Vérification de la proposition','admitting'=>'Préparation de la publication','approved'=>'Publication en cours',
+                    'applied'=>'Terminé','review'=>'Attention requise','restored'=>'Original restauré','cancelled'=>'Annulé','unchanged'=>'Original conservé');
+                $summary=$labels[$state]??'En attente';
+                if($state==='applied'){
+                    $before=(int)($v['before']['bytes']??0);$d=$v['descriptor']??array();
+                    if($before>0){$summary.=' : '.number_format_i18n($before).' → '.number_format_i18n($d['bytes']).' octets ('.number_format_i18n(100*(1-$d['bytes']/$before),2).' %). '.sprintf('%d × %d, %d couleurs.', $d['width'],$d['height'],$d['palette_entries']);}
+                }elseif($state==='review'){
+                    $summary.=' : '.WP_Seed_Pixel_PNG_Import_Admin::message($v['error']??$future['reason']??'REPLACEMENT_REVIEW');
+                }
+                $href=add_query_arg(array('page'=>'pixel-png-import','attachment_id'=>$id),admin_url('upload.php'));
+                $manual='<p role="status">'.esc_html($summary).'</p><p><a class="button" href="'.esc_url($href).'">'.esc_html($state==='applied'?'Comparer et restaurer':'Voir le traitement PNG').'</a></p>';
+            }
+        }
         $conversion = WP_Seed_Pixel_Format_Admin::panel($id);
-        if ($conversion) { return $conversion; }
+        if ($conversion) { return $manual . $conversion; }
         $native = wp_get_attachment_metadata($id);
         $path = get_attached_file($id, true);
         $bytes = is_string($path) && !is_wp_error(WP_Seed_Pixel_Files::path($path)) && is_file($path) ? filesize($path) : null;
@@ -103,7 +166,7 @@ final class WP_Seed_Pixel_Media {
         $item = self::operation($id);
         $record = $view = null;
         $witness = get_post_meta($id, '_seed_pixel_master_state', true);
-        $privacy = is_array($witness) && ($witness['metadata'] ?? '') === 'anonymized';
+        $privacy = is_array($witness) && ($witness['metadata'] ?? '') === 'anonymized' && empty($witness['approved_png']);
         if (is_array($witness) && !empty($witness['item_id']) && !empty($witness['job_id']) && $item && (int) $witness['item_id'] === (int) $item['id'] && (int) $witness['job_id'] === (int) $item['job_id']) {
             $record = WP_Seed_Pixel_Quarantine::record($item);
             $view = WP_Seed_Pixel_Quarantine::inspect($item);
@@ -112,12 +175,19 @@ final class WP_Seed_Pixel_Media {
         $resume_graph_restore = false;
         if ($item && $item['stage'] === 'recovery_required' && WP_Seed_Pixel_Metadata_Graph_Transaction::is_item($item)) {
             $pending_graph = WP_Seed_Pixel_Quarantine::record($item);
-            $resume_graph_restore = is_array($pending_graph) && in_array($pending_graph['phase'], array('graph_rolling_back', 'graph_restored'), true);
+            $resume_graph_restore = is_array($pending_graph) && in_array($pending_graph['phase'], array('graph_preparing','graph_prepared','graph_switching','graph_verifying','graph_rolling_back','graph_restored','graph_needs_review'), true);
         }
         $format = strtoupper(str_replace('image/', '', (string) get_post_mime_type($id)));
         ob_start(); ?>
         <div class="pixel-media-panel" tabindex="-1" data-attachment="<?php echo (int) $id; ?>">
-            <?php echo WP_Seed_Pixel_Metadata_Admin::panel($id); ?>
+            <?php echo $manual; ?>
+            <?php if ($valid && !empty($witness['approved_png']['media_manual'])) { ?>
+                <p><?php esc_html_e('PNG optimisé depuis la médiathèque. Original et dérivés précédents conservés pour la restauration.', 'wp-seed-pixel'); ?></p>
+            <?php } elseif ($valid && !empty($witness['approved_png'])) { ?>
+                <p><?php esc_html_e('Version PNG approuvée appliquée : 750 × 937, 64 couleurs. Le master a été copié sans réencodage ; les tailles associées ont été mises à jour.', 'wp-seed-pixel'); ?></p>
+            <?php } elseif ($valid && !empty($witness['png_optional_metadata_removed'])) { ?>
+                <p><?php esc_html_e('Optional metadata removed from the PNG master with explicit consent. Related sizes were not cleaned. A retained recovery, if present, still contains the original metadata.', 'wp-seed-pixel'); ?></p>
+            <?php } else { echo WP_Seed_Pixel_Metadata_Admin::panel($id); } ?>
             <?php if ($resume_graph_restore) { ?>
                 <p><button type="button" class="button pixel-regenerate" data-id="<?php echo (int) $id; ?>" data-operation="image_restore"><?php esc_html_e('Restore original', 'wp-seed-pixel'); ?></button><span class="pixel-media-status" role="status" aria-live="polite"></span></p>
             <?php } ?>
@@ -136,6 +206,9 @@ final class WP_Seed_Pixel_Media {
                 <?php } elseif ($item['stage'] === 'purged') { ?>
                     <p><?php esc_html_e('Original permanently deleted. Restoration is no longer available.', 'wp-seed-pixel'); ?></p>
                     <?php if ($view['net_reclaimed_bytes'] !== null && $view['net_reclaimed_bytes'] > 0) { ?><p><?php echo esc_html(sprintf(__('Space freed: %s.', 'wp-seed-pixel'), size_format($view['net_reclaimed_bytes'], 2))); ?></p><?php } ?>
+                <?php }
+                if (!empty($view['public_verification_required'])) { ?>
+                    <p><button type="button" class="button pixel-regenerate" data-id="<?php echo (int)$id; ?>" data-operation="approved_png_verify_public"><?php esc_html_e('Vérifier les fichiers publics', 'wp-seed-pixel'); ?></button><span class="pixel-media-status" role="status" aria-live="polite"></span></p>
                 <?php }
                 if (!empty($view['purge_available'])) { ?>
                     <details class="pixel-delete-confirmation"><summary><?php esc_html_e('Permanently delete original', 'wp-seed-pixel'); ?></summary>
@@ -156,9 +229,20 @@ final class WP_Seed_Pixel_Media {
                 <?php if ($witness) { ?><p><?php esc_html_e('The media changed; review required.', 'wp-seed-pixel'); ?></p><?php } elseif ($state !== 'no_benefit') { ?>
                     <p><?php esc_html_e('The original will be retained for restoration.', 'wp-seed-pixel'); ?></p>
                     <p><?php echo self::button($id); ?></p>
+                    <?php if ($format === 'PNG' && WP_Seed_Pixel_Approved_PNG_Authorization::local() && current_user_can('manage_options') && current_user_can('edit_post', $id)
+                        && is_string($path) && !is_wp_error(WP_Seed_Pixel_Files::path($path)) && is_file($path)
+                        && !in_array($state, array('processing', 'pending'), true)) { ?>
+                        <details class="pixel-png-consent"><summary><?php esc_html_e('Remove optional PNG metadata', 'wp-seed-pixel'); ?></summary>
+                            <p><?php esc_html_e('Only this PNG: remove text, EXIF, dates and provenance/authenticity metadata. Pixels, transparency and colour profiles are preserved. Related web sizes are not cleaned by this action.', 'wp-seed-pixel'); ?></p>
+                            <p><?php esc_html_e('A private recovery copy is required during replacement and is retained after verification. To keep no permanent copy, use Permanently delete original after success. Automatic deletion is not certified.', 'wp-seed-pixel'); ?></p>
+                            <p><label><input type="checkbox" class="pixel-png-approval"> <?php esc_html_e('I authorize removal, including provenance, for this PNG only.', 'wp-seed-pixel'); ?></label></p>
+                            <p><button type="button" class="button pixel-regenerate" data-id="<?php echo (int) $id; ?>" data-operation="png_metadata_start" data-source-sha256="<?php echo esc_attr(hash_file('sha256', $path)); ?>" disabled><?php esc_html_e('Optimize PNG with explicit removal', 'wp-seed-pixel'); ?></button><span class="pixel-media-status" role="status" aria-live="polite"></span></p>
+                        </details>
+                    <?php } ?>
                 <?php }
             } ?>
             <?php echo WP_Seed_Pixel_Format_Admin::opportunity($id); ?>
+            <?php echo self::approved_png_panel($id); ?>
             <details><summary><?php esc_html_e('Technical details', 'wp-seed-pixel'); ?></summary>
                 <p><?php echo esc_html(sprintf(__('Current file: %d bytes.', 'wp-seed-pixel'), (int) $bytes)); ?></p>
                 <?php foreach (($native['sizes'] ?? array()) as $name => $size) { ?><p><?php echo esc_html($name . ': ' . $size['width'] . ' × ' . $size['height']); ?></p><?php } ?>

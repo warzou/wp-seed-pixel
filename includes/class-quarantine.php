@@ -189,11 +189,15 @@ final class WP_Seed_Pixel_Quarantine {
         } else { $delta = $active_bytes === null ? null : $source['bytes'] - $active_bytes; }
         $retained_bytes = $exists && is_file($path) && !is_link($path) ? filesize($path) : 0;
         $available = $owned && $healthy && $r['phase'] === 'retained';
+        $resumable = $healthy && $r['phase'] === 'purge_intent' && $q
+            && ($r['purge']['authorization'] ?? '') === self::AUTHORIZATION
+            && ($r['purge']['generation'] ?? '') === hash('sha256', wp_json_encode($q) . $r['policy_hash'])
+            && (!$exists || $owned);
         return array('kind' => $q['kind'] ?? (isset($r['retired_original']) ? 'preserved_original' : 'operational_master'),
             'state' => $purged ? 'purged' : ($restored ? 'restored' : ($available ? 'retained' : 'needs_review')),
-            'rollback_available' => (bool) $available, 'purge_available' => (bool) $available,
+            'rollback_available' => (bool) $available, 'purge_available' => (bool) ($available || $resumable), 'purge_resumable' => (bool) $resumable,
             'source_bytes' => $source['bytes'], 'quarantine_bytes' => $retained_bytes,
-            'potential_purge_bytes' => $available ? $source['bytes'] : 0, 'removed_bytes' => $purged ? $source['bytes'] : 0,
+            'potential_purge_bytes' => $available || $resumable ? $retained_bytes : 0, 'removed_bytes' => $purged ? $source['bytes'] : 0,
             'active_delta' => $healthy || $restored ? $delta : null, 'audit_bytes' => $overhead, 'temporary_bytes' => $extra,
             'net_reclaimed_bytes' => (($purged && $healthy) || $available || $restored) && $delta !== null ? $delta - $retained_bytes - $overhead - $extra : null,
             'allocated_bytes' => $purged ? ($r['purge']['allocated_bytes'] ?? null) : null, 'quota_bytes' => null, 'generation' => hash('sha256', wp_json_encode($q) . $r['policy_hash']),
@@ -203,7 +207,7 @@ final class WP_Seed_Pixel_Quarantine {
     public static function purge(array $item, array $approval) {
         if (!self::mutation_allowed($item)) { return new WP_Error('PERMISSION_DENIED'); }
         $r = self::record($item); if (is_wp_error($r)) { return $r; }
-        if (isset($r['graph_version'])) { return new WP_Error('PERMISSION_DENIED'); }
+        if (isset($r['graph_version'])) { return WP_Seed_Pixel_Metadata_Graph_Transaction::purge_approved($item, $approval); }
         $dir = WP_Seed_Pixel_Master_Storage::directory($item, false); $p = $dir . '/recovery.jpg';
         $view = self::inspect($item);
         if (($approval['version'] ?? '') !== self::AUTHORIZATION || ($approval['generation'] ?? '') !== ($view['generation'] ?? '') || ($approval['irreversible'] ?? false) !== true) { return new WP_Error('PERMISSION_DENIED'); }

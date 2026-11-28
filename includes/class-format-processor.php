@@ -36,11 +36,13 @@ final class WP_Seed_Pixel_Format_Processor {
     public static function inspect($source) {
         $png = WP_Seed_Pixel_PNG_Processor::inspect($source, true);
         if (is_wp_error($png)) { return $png; }
-        if (!in_array($png['header']['color'], array(0, 2), true)) { return new WP_Error('TRANSPARENCY_OR_PALETTE'); }
+        $content = WP_Seed_Pixel_PNG_Processor::content($source);
+        if (is_wp_error($content)) { return $content; }
+        if ($content['effective_alpha']) { return new WP_Error('TRANSPARENCY_OR_PALETTE'); }
         $provenance = false;
         foreach ($png['chunks'] as $chunk) {
             if ($chunk[0] === 'caBX') { $provenance = true; continue; }
-            if (!in_array($chunk[0], array('IHDR', 'IDAT', 'IEND', 'sRGB'), true)) { return new WP_Error('TARGET_METADATA_UNSUPPORTED'); }
+            if (!in_array($chunk[0], array('IHDR', 'PLTE', 'tRNS', 'IDAT', 'IEND', 'sRGB'), true)) { return new WP_Error('TARGET_METADATA_UNSUPPORTED'); }
         }
         return array('width' => $png['header']['width'], 'height' => $png['header']['height'],
             'bytes' => $png['bytes'], 'provenance' => $provenance, 'color' => 'sRGB-web-assumption',

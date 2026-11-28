@@ -1,5 +1,14 @@
 /* global wpSeedPixelMedia */
 document.addEventListener('change', event => {
+    if (event.target.matches('.pixel-approved-png-approval')) {
+        const button = event.target.closest('.pixel-approved-png-consent').querySelector('button[data-operation="approved_png_start"]');
+        button.disabled = !event.target.checked || button.dataset.available !== '1';
+        return;
+    }
+    if (event.target.matches('.pixel-png-approval')) {
+        event.target.closest('.pixel-png-consent').querySelector('button').disabled = !event.target.checked;
+        return;
+    }
     if (!event.target.matches('.pixel-delete-approval')) return;
     event.target.closest('.pixel-delete-confirmation').querySelector('button').disabled = !event.target.checked;
 });
@@ -21,8 +30,24 @@ document.addEventListener('click', async event => {
     status.textContent = wpSeedPixelMedia.processing;
     try {
         const operation = button.dataset.operation || 'image_start';
-        const approval = operation === 'image_purge' && button.closest('details').querySelector('.pixel-delete-approval').checked;
-        let state = await request(operation, {attachment_id: button.dataset.id, generation: button.dataset.generation || '', confirmed: approval ? '1' : '0'});
+        const approval = operation === 'image_purge' && button.closest('details').querySelector('.pixel-delete-approval').checked
+            || operation === 'png_metadata_start' && button.closest('details').querySelector('.pixel-png-approval').checked
+            || operation === 'approved_png_start' && button.closest('details').querySelector('.pixel-approved-png-approval').checked;
+        let state = await request(operation, {attachment_id: button.dataset.id, generation: button.dataset.generation || '', source_sha256: button.dataset.sourceSha256 || '', confirmed: approval ? '1' : '0'});
+        if (operation === 'approved_png_preflight') {
+            const output = button.closest('details').querySelector('.pixel-authorization-draft');
+            output.value = JSON.stringify(state.authorization, null, 2);
+            output.hidden = false;
+            status.textContent = 'Précontrôle en lecture seule. Autorisation serveur distincte requise.';
+            return;
+        }
+        if (operation === 'png_metadata_start' || operation === 'approved_png_start') {
+            for (let step = 0; state.status === 'running' && step < 12; step++) {
+                state = await request(operation === 'approved_png_start' ? 'approved_png_step' : 'png_metadata_step', {attachment_id: button.dataset.id, job_id: String(state.id)});
+            }
+            if (state.status !== 'completed') throw new Error(`${wpSeedPixelMedia.failed} (${state.error_code || state.status})`);
+            state = await request('image_panel', {attachment_id: button.dataset.id});
+        }
         if (operation === 'image_start') {
             while (state.status !== 'complete') {
                 state = await request(state.phase === 'ready' ? 'native_start' : 'native_step', {job_id: String(state.id)});

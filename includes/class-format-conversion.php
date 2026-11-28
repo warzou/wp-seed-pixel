@@ -115,8 +115,9 @@ final class WP_Seed_Pixel_Format_Conversion {
         return $found;
     }
 
-    public static function analyze($id) {
-        return self::owned($id, static function () use ($id) {
+    public static function analyze($id, $import_operation = '') {
+        if(!is_string($import_operation)||($import_operation!==''&&!preg_match('/^[a-f0-9]{32}$/D',$import_operation))){return new WP_Error('POLICY_INVALID');}
+        return self::owned($id, static function () use ($id,$import_operation) {
             global $wpdb;
             $install = WP_Seed_Pixel_Job_Store::install(); if (is_wp_error($install)) { return $install; }
             $claims = WP_Seed_Pixel_Jobs::review_claims($id);
@@ -153,6 +154,8 @@ final class WP_Seed_Pixel_Format_Conversion {
             if ($actual !== $allowed) { return new WP_Error('INVENTORY_INCOMPLETE'); }
             $pending = self::item($id);
             if ($pending && !in_array($pending['stage'], array('rolled_back', 'skipped', 'failed', 'cancelled'), true)) {
+                $owner_job=WP_Seed_Pixel_Job_Store::job($pending['job_id']);$owner_policy=json_decode($owner_job['policy']??'',true);
+                if(($owner_policy['import_operation']??'')!==$import_operation){return new WP_Error('CLAIM_CONFLICT');}
                 $old = json_decode($pending['data'], true);
                 if (($old['before'] ?? null) !== $before) { return new WP_Error('SOURCE_CHANGED'); }
                 $item = self::claim($pending); if (is_wp_error($item)) { return $item; }
@@ -160,6 +163,7 @@ final class WP_Seed_Pixel_Format_Conversion {
                 $p = WP_Seed_Pixel_Policy::normalize();
                 $p['effective'] = array('simulation_only' => false, 'replace' => false, 'retire' => false, 'purge' => false, 'convert' => true);
                 $p['conversion'] = array('engine' => self::ENGINE, 'generation' => bin2hex(random_bytes(16)));
+                if($import_operation!==''){$p['import_operation']=$import_operation;}
                 $job = WP_Seed_Pixel_Job_Store::insert_job('convert', 0, $p, 1); if (is_wp_error($job)) { return $job; }
                 $data = wp_json_encode(array('before' => $before, 'registered' => $registered, 'references' => $references));
                 $inserted = $wpdb->insert(WP_Seed_Pixel_Job_Store::table('items'), array('job_id' => $job, 'kind' => 'operation',

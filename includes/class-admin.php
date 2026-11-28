@@ -142,6 +142,36 @@ final class WP_Seed_Pixel_Admin {
                 wp_send_json_error(array('message' => __('Permission denied.', 'wp-seed-pixel')), 403);
             }
             switch ($operation) {
+                case 'approved_png_preflight':
+                    $id = is_scalar($_POST['attachment_id'] ?? null) ? absint($_POST['attachment_id']) : 0;
+                    $draft = WP_Seed_Pixel_Approved_PNG_Authorization::draft($id);
+                    $result = is_wp_error($draft) ? $draft : array('authorization'=>$draft);
+                    break;
+                case 'approved_png_verify_public':
+                    $id = is_scalar($_POST['attachment_id'] ?? null) ? absint($_POST['attachment_id']) : 0;
+                    $result = WP_Seed_Pixel_Workflow::original($id, 'verify_public');
+                    if (!is_wp_error($result)) { $result = array('panel'=>WP_Seed_Pixel_Media::details($id)); }
+                    break;
+                case 'approved_png_start':
+                    $id = is_scalar($_POST['attachment_id'] ?? null) ? absint($_POST['attachment_id']) : 0;
+                    $sha = is_string($_POST['source_sha256'] ?? null) ? wp_unslash($_POST['source_sha256']) : '';
+                    $result = WP_Seed_Pixel_Workflow::approved_png_start($id, ($_POST['confirmed'] ?? '') === '1', $sha);
+                    break;
+                case 'approved_png_step':
+                    $id = is_scalar($_POST['attachment_id'] ?? null) ? absint($_POST['attachment_id']) : 0;
+                    $job = is_scalar($_POST['job_id'] ?? null) ? absint($_POST['job_id']) : 0;
+                    $result = WP_Seed_Pixel_Workflow::approved_png_step($id, $job);
+                    break;
+                case 'png_metadata_start':
+                    $id = is_scalar($_POST['attachment_id'] ?? null) ? absint($_POST['attachment_id']) : 0;
+                    $sha = is_string($_POST['source_sha256'] ?? null) ? wp_unslash($_POST['source_sha256']) : '';
+                    $result = WP_Seed_Pixel_Workflow::png_start($id, ($_POST['confirmed'] ?? '') === '1', $sha);
+                    break;
+                case 'png_metadata_step':
+                    $id = is_scalar($_POST['attachment_id'] ?? null) ? absint($_POST['attachment_id']) : 0;
+                    $job = is_scalar($_POST['job_id'] ?? null) ? absint($_POST['job_id']) : 0;
+                    $result = WP_Seed_Pixel_Workflow::png_step($id, $job);
+                    break;
                 case 'image_start':
                     $id = is_scalar($_POST['attachment_id'] ?? null) ? absint($_POST['attachment_id']) : 0;
                     $result = WP_Seed_Pixel_Selected_Admin::start(array($id));
@@ -253,6 +283,9 @@ final class WP_Seed_Pixel_Admin {
                 </details>
                 <?php submit_button(); ?>
             </form>
+            <div id="pixel-maintenance">
+                <?php WP_Seed_Pixel_Updater::render_status(); WP_Seed_Pixel_Retention::render(); ?>
+            </div>
             <details class="pixel-diagnostic"><summary><?php esc_html_e('Diagnostics and advanced tools', 'wp-seed-pixel'); ?></summary>
             <p><a href="<?php echo esc_url(admin_url('upload.php?page=wp-seed-pixel-storage')); ?>"><?php esc_html_e('Analyze storage usage', 'wp-seed-pixel'); ?></a> | <a href="<?php echo esc_url(admin_url('upload.php?page=wp-seed-pixel-bulk')); ?>"><?php esc_html_e('Advanced batch tools', 'wp-seed-pixel'); ?></a> | <a href="<?php echo esc_url(admin_url('upload.php?page=wp-seed-pixel-quarantine')); ?>"><?php esc_html_e('Retained originals', 'wp-seed-pixel'); ?></a></p>
             <p><a href="<?php echo esc_url(admin_url('upload.php?page=wp-seed-pixel-host')); ?>"><?php esc_html_e('Storage configuration', 'wp-seed-pixel'); ?></a> | <a href="<?php echo esc_url(admin_url('upload.php?page=wp-seed-pixel-jobs')); ?>"><?php esc_html_e('Storage simulation', 'wp-seed-pixel'); ?></a></p>

@@ -20,6 +20,14 @@ final class WP_Seed_Pixel_Metadata {
     }
     private static function category(&$categories, $name) { $categories[$name] = true; }
 
+    /** Reuse the bounded EXIF guard: orientation/colour information is never blindly stripped. */
+    public static function filter_png_exif($data) {
+        try {
+            $categories = array();
+            return self::exif($data, $categories);
+        } catch (RuntimeException $e) { return new WP_Error($e->getMessage()); }
+    }
+
     public static function read($path) {
         clearstatcache(true, $path);
         $st = @lstat($path);

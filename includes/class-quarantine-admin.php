@@ -38,8 +38,10 @@ final class WP_Seed_Pixel_Quarantine_Admin {
                 echo '<dt>' . esc_html($label) . '</dt><dd>' . esc_html($v[$k] === null ? __('Needs review', 'wp-seed-pixel') : number_format_i18n($v[$k]) . ' B') . '</dd>';
             }
             echo '</dl><p>' . esc_html($v['rollback_available'] ? __('Restoration available', 'wp-seed-pixel') : __('Restoration unavailable', 'wp-seed-pixel')) . '</p>';
-            if (!$v['rollback_available']) { continue; }
+            if (!$v['rollback_available'] && empty($v['purge_resumable'])) { continue; }
             foreach (array('restore' => __('Restore this version', 'wp-seed-pixel'), 'purge' => __('Delete permanently', 'wp-seed-pixel')) as $action => $label) {
+                if ($action === 'restore' && !$v['rollback_available']) { continue; }
+                if ($action === 'purge' && !$v['purge_available']) { continue; }
                 echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '">'; wp_nonce_field('wp_seed_pixel_quarantine');
                 foreach (array('action' => 'wp_seed_pixel_quarantine', 'operation' => $action, 'job_id' => $item['job_id'], 'item_id' => $item['id'], 'generation' => $v['generation']) as $k => $value) { echo '<input type="hidden" name="' . esc_attr($k) . '" value="' . esc_attr($value) . '">'; }
                 if ($action === 'purge') { echo '<p><label><input type="checkbox" name="irreversible" value="1" required> ' . esc_html__('I understand this version cannot be restored by Pixel after permanent deletion.', 'wp-seed-pixel') . '</label></p>'; }

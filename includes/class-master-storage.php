@@ -208,6 +208,10 @@ final class WP_Seed_Pixel_Master_Storage {
         $copy = self::copy_exact($path, $dir . '/recovery.jpg', $before['sha256']); if (is_wp_error($copy)) { return $copy; }
         self::boundary('escrow', $item);
         $candidate = WP_Seed_Pixel_Master_Processor::create($dir . '/recovery.jpg', $dir . '/candidate.jpg', $policy);
+        if(!is_wp_error($candidate)&&isset($policy['import_lossless_descriptor'])
+            &&($candidate['sha256']!==$policy['import_lossless_descriptor']['sha256']||empty($candidate['metric']['lossless']))) {
+            return new WP_Error('EVIDENCE_INVALID');
+        }
         if (is_wp_error($candidate)) {
             // Only this operation's pre-swap candidate; never canonical/original bytes.
             if (WP_Seed_Pixel_Authority::valid_all() && is_file($dir . '/candidate.jpg') && !is_link($dir . '/candidate.jpg')) { unlink($dir . '/candidate.jpg'); }
@@ -226,6 +230,9 @@ final class WP_Seed_Pixel_Master_Storage {
         $r['candidate'] = $candidate; $r['after'] = $after;
         $r['witness'] = array('engine' => self::ENGINE, 'item_id' => (int) $item['id'], 'job_id' => (int) $item['job_id'],
             'source_sha256' => $before['sha256'], 'sha256' => $candidate['sha256'], 'policy_hash' => $r['policy_hash']);
+        if (($candidate['processor'] ?? '') === 'png-idat-explicit-metadata-1') {
+            $r['witness']['png_optional_metadata_removed'] = true;
+        }
         if (($candidate['processor'] ?? '') === WP_Seed_Pixel_Metadata::VERSION) {
             $r['witness']['metadata'] = 'anonymized';
             $r['witness']['metadata_categories'] = $candidate['categories'];

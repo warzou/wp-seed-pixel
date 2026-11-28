@@ -35,8 +35,10 @@ final class WP_Seed_Pixel_Master_Executor implements WP_Seed_Pixel_Job_Executor 
                 } else { return new WP_Error('RECOVERY_REQUIRED'); }
             }
             if (is_wp_error($r)) { return $r; }
-            return array('simulation' => false, 'effect_key' => $item['id'] . ':' . $stage . ':' . $r['policy_hash'], 'encoded' => 0,
-                'deleted' => 0, 'reclaimed_bytes' => 0, 'active_delta' => array_sum(array_column($r['graph_plan']['files'], 'removed_bytes')), 'recovery_bytes' => $r['recovery_bytes']);
+            $approved = ($r['graph_plan']['operation'] ?? '') === 'approved_png';
+            return array('simulation' => false, 'effect_key' => $item['id'] . ':' . $stage . ':' . $r['policy_hash'],
+                'encoded' => $approved ? array_sum(array_column($r['graph_plan']['files'], 'encoded')) : 0, 'master_encoded' => 0,
+                'deleted' => 0, 'reclaimed_bytes' => 0, 'active_delta' => isset($r['generation'])?-$r['candidate_bytes']:array_sum(array_column($r['graph_plan']['files'], 'removed_bytes')), 'recovery_bytes' => $r['recovery_bytes']);
         }
         if ($stage === 'queued') { $r = WP_Seed_Pixel_Master_Storage::prepare($item, $policy, false); }
         elseif ($stage === 'preparing') { $r = WP_Seed_Pixel_Master_Storage::prepare($item, $policy); }

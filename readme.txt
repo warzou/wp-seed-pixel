@@ -3,13 +3,36 @@ Tags: images, jpeg, png, media, optimization
 Requires at least: 6.6
 Tested up to: 7.1
 Requires PHP: 8.1
-Stable tag: 0.7.0
+Stable tag: 0.8.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
 Local image optimization, storage analysis, verified recovery and resumable jobs.
 
 == Description ==
+
+0.8.0 consolidates balanced, aggressive and strict PNG selection, verified
+lossless refiltering, opt-in automatic PNG processing and manual preview and
+confirmation. The optional reviewed-alpha path remains disabled unless a host
+operator configures explicit source and candidate fingerprints for a media ID.
+See docs/ADMIN-0.8.0.md for administration, host requirements and rollback.
+New PNG imports require explicit source scope and consent. Production additionally
+requires protected storage, HTTPS and explicit host opt-in. Signed one-hour
+admissions bind site, actor, media, source and policy. Existing transactions retain
+their normal locks, journals and recovery path. A native Imagick palette adapter
+is available without FFI; unsupported colour profiles still fail closed.
+The Q64/500000-byte pilot remains a separate profile. Editorial PNG profiles can
+select palette, quality floor, maximum width and optional target weight. JPEG
+proposals remain in the existing native comparison/conversion workflow.
+No existing media is enrolled by installation; settings, historical recoveries,
+Git update mechanisms and legacy engines are retained. No bulk processing,
+automatic updates or recovery purge is enabled by installation. A limited real
+production recipe still requires host qualification and separate human approval.
+
+0.7.2 adds prospective recovery retention settings and native WordPress update
+discovery from verified stable releases. Existing recoveries remain unchanged.
+Deletion requires separate explicit approval after complete validation; no
+background purge or automatic-update enrollment is introduced.
 
 Version 0.7.0 adds verified migration evidence and independent destination binding
 without resetting existing recovery storage, jobs or image engine generations.
@@ -113,6 +136,10 @@ No. They use protected postmeta, separate from WordPress public media details.
 WordPress still provides normal public derivative URLs for public attachments.
 
 == Changelog ==
+
+= 0.8.0 =
+Stable consolidation of the reviewed rc.13 runtime. Preserves the image
+engine identity, saved settings, jobs, generations and recovery formats.
 
 = 0.7.0 =
 Verified migration evidence and independent destination binding preserve exact

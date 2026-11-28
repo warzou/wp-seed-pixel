@@ -50,12 +50,18 @@ final class WP_Seed_Pixel_Metadata_Uploads {
         return $upload;
     }
     public static function created($id) {
+        if (class_exists('WP_Seed_Pixel_PNG_Import') && WP_Seed_Pixel_PNG_Import::owns($id)) { return; }
         $path=get_attached_file($id);$key=is_string($path)?wp_normalize_path($path):'';
         $s=self::$uploads[$key]??null;unset(self::$uploads[$key]);
         if (!$s || !$s['enabled'] || !$s['actor_id'] || (int)$id<=$s['cutoff_id'] || self::settings()!==$s
             || (defined('WP_IMPORTING')&&WP_IMPORTING) || (defined('WP_CLI')&&WP_CLI)
             || !in_array(get_post_mime_type($id),array('image/jpeg','image/png'),true)
             || !current_user_can('upload_files') || !current_user_can('edit_post',$id)) { return; }
+        // A PNG in manual/analysis mode stays unchanged. Opted-in PNGs have one graph transaction.
+        if(get_post_mime_type($id)==='image/png'){
+            $future=WP_Seed_Pixel_Future_Uploads::settings();
+            if($future['mode']!=='process'||WP_Seed_Pixel_PNG_Import::automatic_policy($future)){return;}
+        }
         add_post_meta($id,self::META,array('generation'=>$s['generation'],'actor_id'=>$s['actor_id'],'state'=>'awaiting_metadata','job_id'=>0),true);
     }
     public static function generated($metadata,$id,$context='update') {

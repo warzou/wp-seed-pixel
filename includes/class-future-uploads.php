@@ -53,6 +53,7 @@ final class WP_Seed_Pixel_Future_Uploads {
     }
 
     public static function created($id) {
+        if (class_exists('WP_Seed_Pixel_PNG_Import') && WP_Seed_Pixel_PNG_Import::owns($id)) { return; }
         $s = self::settings();
         if (($s['mode'] ?? 'off') === 'off' || (int) $id <= $s['cutoff_id'] || strlen($s['generation']) !== 48) { return; }
         $format = get_post_mime_type($id) === 'image/png' ? 'png' : (get_post_mime_type($id) === 'image/jpeg' ? 'jpeg' : '');
@@ -63,9 +64,29 @@ final class WP_Seed_Pixel_Future_Uploads {
         if (!is_string($path) || !isset(self::$uploads[wp_normalize_path($path)])) { return; }
         if (!current_user_can('upload_files') || !current_user_can('edit_post', $id)) { return; }
         unset(self::$uploads[wp_normalize_path($path)]);
-        add_post_meta($id, self::META, array('generation' => $s['generation'], 'state' => 'awaiting_metadata', 'job_id' => 0), true);
+        $v=array('generation' => $s['generation'], 'state' => 'awaiting_metadata', 'job_id' => 0);
+        $policy=$format==='png'?WP_Seed_Pixel_PNG_Import::automatic_policy($s):null;
+        if($policy){
+            $v['auto_requested']=true;
+            $safe=WP_Seed_Pixel_Files::path($path);
+            $sha=!is_wp_error($safe)&&is_file($safe)&&!is_link($safe)?hash_file('sha256',$safe):false;
+            if($sha){$v['auto_png']=array('source'=>$sha,'policy'=>hash('sha256',wp_json_encode($policy)));}
+        }
+        add_post_meta($id,self::META,$v,true);
     }
 
+    private static function auto_signature($id,array $v) {
+        return hash_hmac('sha256',wp_json_encode(array(get_current_blog_id(),(int)$id,$v['generation'],$v['auto_png'],$v['metadata_hash'])),wp_salt('auth'));
+    }
+    public static function valid_auto_marker($id,array $settings,array $v) {
+        $policy=WP_Seed_Pixel_PNG_Import::automatic_policy($settings);
+        return $policy&&$id>$settings['cutoff_id']&&($v['generation']??null)===$settings['generation']
+            &&isset($v['auto_png']['source'],$v['auto_png']['policy'],$v['metadata_hash'],$v['auto_signature'])
+            &&($v['auto_requested']??false)===true&&is_string($v['auto_signature'])
+            &&hash_equals($v['auto_signature'],self::auto_signature($id,$v))
+            &&$v['auto_png']['policy']===hash('sha256',wp_json_encode($policy))
+            &&$v['metadata_hash']===hash('sha256',wp_json_encode(wp_get_attachment_metadata($id)));
+    }
     public static function uploaded($upload, $context = 'upload') {
         if ($context === 'upload' && is_array($upload) && !empty($upload['file']) && empty($upload['error'])) {
             self::$uploads[wp_normalize_path($upload['file'])] = true;
@@ -81,6 +102,7 @@ final class WP_Seed_Pixel_Future_Uploads {
         // Core still owns the metadata write; a later worker revalidates the completed native graph.
         if (is_array($metadata) && !empty($metadata['file']) && !empty($metadata['width']) && !empty($metadata['height'])) {
             $next = $v; $next['metadata_hash'] = hash('sha256', wp_json_encode($metadata));
+            if(isset($next['auto_png'])){$next['auto_signature']=self::auto_signature($id,$next);}
             update_post_meta($id, self::META, $next, $v);
             if (!wp_next_scheduled('wp_seed_pixel_future_job', array((int) $id))) { wp_schedule_single_event(time() + 15, 'wp_seed_pixel_future_job', array((int) $id)); }
         }
@@ -88,9 +110,23 @@ final class WP_Seed_Pixel_Future_Uploads {
     }
 
     public static function run($id) {
+        if (!wp_doing_cron() || !doing_action('wp_seed_pixel_future_job') || !is_int($id) || $id < 1) { return; }
         $s = self::settings(); $v = get_post_meta($id, self::META, true);
         if (($s['mode'] ?? 'off') === 'off' || !is_array($v) || ($v['generation'] ?? '') !== ($s['generation'] ?? '') || (int) $id <= ($s['cutoff_id'] ?? PHP_INT_MAX)) { return; }
-        if (class_exists('WP_Seed_Pixel_Metadata_Uploads') && WP_Seed_Pixel_Metadata_Uploads::blocks_optimizer($id)) {
+        $mime = get_post_mime_type($id);
+        if (get_post_type($id) !== 'attachment' || !in_array($mime, array('image/png','image/jpeg'), true)
+            || !in_array(substr($mime, 6), $s['formats'], true)
+            || WP_Seed_Pixel_PNG_Import::owns($id)) { return; }
+        $previous = get_current_user_id(); $actor = $s['actor_id'];
+        if ($previous !== $actor && ($previous !== 0 || !wp_doing_cron())) { return; }
+        if (!user_can($actor, 'manage_options') || !user_can($actor, 'upload_files') || !user_can($actor, 'edit_post', $id)) { return; }
+        if ($previous !== $actor) { wp_set_current_user($actor); }
+        try { self::run_authorized($id, $s); }
+        finally { if ($previous !== $actor) { wp_set_current_user($previous); } }
+    }
+
+    private static function run_authorized($id, array $s) {
+        if ($s['mode'] === 'process' && WP_Seed_Pixel_Metadata_Uploads::blocks_optimizer($id)) {
             self::review($id,'METADATA_RECOVERY_RETAINED',$s['generation']);return;
         }
         $lock = WP_Seed_Pixel_Files::lock(0);
@@ -101,7 +137,7 @@ final class WP_Seed_Pixel_Future_Uploads {
         try {
             if (self::settings() !== $s) { return; }
             $v = get_post_meta($id, self::META, true);
-            if (!$v || $v['generation'] !== $s['generation'] || !WP_Seed_Pixel_Authority::valid(0)) { return; }
+            if (!$v || $v['generation'] !== $s['generation'] || !WP_Seed_Pixel_Authority::valid(0) || WP_Seed_Pixel_PNG_Import::owns($id)) { return; }
             if (!empty($v['job_id'])) { $job = (int) $v['job_id']; }
             else {
                 if (in_array($v['state'] ?? '', array('analyzed', 'skipped', 'review'), true)) { return; }
@@ -125,6 +161,14 @@ final class WP_Seed_Pixel_Future_Uploads {
             }
         } finally { WP_Seed_Pixel_Files::unlock($lock); }
         if (!$job && ($v['state'] ?? '') === 'ready') {
+            if(!empty($v['auto_requested'])){
+                self::defer($id,$s);
+                $result=WP_Seed_Pixel_PNG_Import::start_automatic((int)$id,$s,$v);
+                if(is_wp_error($result)&&!in_array($result->get_error_code(),array('LOCKED','pixel_locked'),true)){
+                    self::review($id,$result->get_error_code(),$s['generation']);
+                }
+                return;
+            }
             // replace_one owns its own site lock; provenance is revalidated by enrollment below.
             $job = self::enroll((int) $id, $s);
             if (is_wp_error($job)) {
@@ -136,10 +180,7 @@ final class WP_Seed_Pixel_Future_Uploads {
         if (!$job) { return; }
         $record = WP_Seed_Pixel_Job_Store::job($job);
         if (!$record || in_array($record['status'], array('completed', 'completed_errors', 'cancelled', 'paused', 'failed_systemic'), true) || self::settings() !== $s) { return; }
-        // Use the explicit opt-in actor, with current capabilities rechecked by the coordinator.
-        $previous = get_current_user_id(); wp_set_current_user((int) $s['actor_id']);
-        try { $r = WP_Seed_Pixel_Jobs::step($job); }
-        finally { wp_set_current_user($previous); }
+        $r = WP_Seed_Pixel_Jobs::step($job);
         if (is_wp_error($r)) {
             if ($r->get_error_code() === 'LOCKED') { self::defer($id, $s); }
             else { self::review($id, $r->get_error_code(), $s['generation']); }
@@ -158,17 +199,13 @@ final class WP_Seed_Pixel_Future_Uploads {
     }
 
     private static function enroll($id, array $settings) {
-        // The existing coordinator requires administrator opt-in and per-image authority.
-        $previous = get_current_user_id(); wp_set_current_user((int) $settings['actor_id']);
-        try {
-            $v = get_post_meta($id, self::META, true);
-            if (!$v || $v['generation'] !== $settings['generation']) { return new WP_Error('SOURCE_CHANGED'); }
-            $capacity = $settings['capacity_bytes'] > 0 ? $settings['capacity_bytes'] : WP_Seed_Pixel_Workflow::capacity(array($id));
-            if (is_wp_error($capacity)) { return $capacity; }
-            $r = WP_Seed_Pixel_Jobs::replace_one($id, array('master' => 'replace_verified'), $capacity, $settings['generation']);
-            if (is_wp_error($r)) { return $r; }
-            return (int) $r['id'];
-        } finally { wp_set_current_user($previous); }
+        $v = get_post_meta($id, self::META, true);
+        if (!$v || $v['generation'] !== $settings['generation']) { return new WP_Error('SOURCE_CHANGED'); }
+        $capacity = $settings['capacity_bytes'] > 0 ? $settings['capacity_bytes'] : WP_Seed_Pixel_Workflow::capacity(array($id));
+        if (is_wp_error($capacity)) { return $capacity; }
+        $r = WP_Seed_Pixel_Jobs::replace_one($id, array('master' => 'replace_verified'), $capacity, $settings['generation']);
+        if (is_wp_error($r)) { return $r; }
+        return (int) $r['id'];
     }
 
     private static function review($id, $reason, $generation) {
