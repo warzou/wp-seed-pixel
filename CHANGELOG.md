@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.8.1
+
+- Use the managed GitHub update channel for later releases.
+- Require explicit Pixel consent and the WordPress plugin preference for
+  native background updates. Check both before download and replacement.
+- Keep the image engine, media handling, jobs and recovery formats unchanged.
+
 ## 0.7.0 - 2026-10-13
 
 - Export immutable migration evidence and bind verified recoveries to an

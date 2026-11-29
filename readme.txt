@@ -3,13 +3,20 @@ Tags: images, jpeg, png, media, optimization
 Requires at least: 6.6
 Tested up to: 7.1
 Requires PHP: 8.1
-Stable tag: 0.8.0
+Stable tag: 0.8.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
 Local image optimization, storage analysis, verified recovery and resumable jobs.
 
 == Description ==
+
+0.8.1 adds the managed GitHub update channel. Install this version with
+the verified ZIP. Once the managed manifest is published, later versions
+appear in the WordPress plugin list and can be installed manually there.
+Background updates require both explicit Pixel consent in trusted site
+configuration and the WordPress automatic-update preference for Pixel.
+See docs/ADMIN-0.8.1.md for installation, rollout and rollback.
 
 0.8.0 consolidates balanced, aggressive and strict PNG selection, verified
 lossless refiltering, opt-in automatic PNG processing and manual preview and

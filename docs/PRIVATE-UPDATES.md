@@ -6,7 +6,7 @@ Released versions 0.5.1 through 0.8.0 use
 or filter permits it. The old clients require an exact schema and a canonical
 ZIP URL. A new manifest field cannot give them a manual-only offer.
 
-## Managed channel for a future release
+## Managed channel from 0.8.1
 
 Install the first release with this updater through a verified ZIP replacement.
 Its default source is `updates/managed.json` on the same repository and
@@ -18,8 +18,9 @@ The native WordPress update row still offers a manual installation. Native
 background updates require both the site's explicit
 `WP_SEED_PIXEL_ALLOW_AUTOMATIC_UPDATES` setting set to boolean `true` in trusted
 configuration and Pixel selected in WordPress's automatic plugin updates.
-Pixel checks this at the automatic decision and again before downloading in
-WordPress's background installer. It cannot constrain code with full control
+Pixel checks this at the automatic decision, before download and again
+before installation in WordPress's background installer. The last two checks
+read the persisted WordPress preference. It cannot constrain code with full control
 of the site's PHP runtime or a separate deployment tool.
 
 Publish the immutable GitHub release and verify the served ZIP and checksum.

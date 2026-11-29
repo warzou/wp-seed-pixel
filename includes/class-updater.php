@@ -11,6 +11,7 @@ final class WP_Seed_Pixel_Updater {
     const PACKAGE_LIMIT = 16777216;
     const UPDATE_URI = 'https://github.com/warzou/wp-seed-pixel';
     private static $update_lock = null;
+    private static $background_package = false;
 
     public static function boot() {
         add_filter('update_plugins_github.com', array(__CLASS__, 'native'), 10, 4);
@@ -36,6 +37,26 @@ final class WP_Seed_Pixel_Updater {
 
     private static function background_preference_enabled() {
         return in_array(self::ID, (array) get_site_option('auto_update_plugins', array()), true);
+    }
+
+    private static function background_allowed() {
+        if (!self::background_consent_configured()) { return false; }
+        // WP's request cache can predate a preference change made by another request.
+        global $wpdb;
+        $name = 'auto_update_plugins';
+        if (is_multisite()) {
+            $query = $wpdb->prepare("SELECT meta_value FROM {$wpdb->sitemeta} WHERE site_id = %d AND meta_key = %s", get_current_network_id(), $name);
+        } else {
+            $query = $wpdb->prepare("SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", $name);
+        }
+        $stored = $wpdb->get_var($query);
+        if (!is_string($stored) || $wpdb->last_error || !is_serialized($stored)) { return false; }
+        $plugins = @unserialize($stored, array('allowed_classes' => false));
+        return is_array($plugins) && in_array(self::ID, $plugins, true);
+    }
+
+    private static function manual_only() {
+        return new WP_Error('pixel_update_manual_only', __('This Pixel update requires a manual installation.', 'wp-seed-pixel'));
     }
 
     public static function background_update_decision($update, $item) {
@@ -175,6 +196,7 @@ final class WP_Seed_Pixel_Updater {
     public static function pre_install($result, $extra) {
         global $wpdb;
         if (($extra['plugin'] ?? '') !== self::ID || is_wp_error($result)) { return $result; }
+        if (self::$background_package && !self::background_allowed()) { return self::manual_only(); }
         if (!self::$update_lock) {
             $lock = WP_Seed_Pixel_Files::lock(0);
             if (is_wp_error($lock)) { return new WP_Error('pixel_update_locked'); }
@@ -269,13 +291,12 @@ final class WP_Seed_Pixel_Updater {
 
     public static function download($reply, $package, $upgrader, $extra) {
         if (($extra['plugin'] ?? '') !== self::ID) { return $reply; }
+        self::$background_package = false;
         if (is_wp_error($reply)) { return $reply; }
         $skin = $upgrader->skin ?? null;
         // WordPress uses an automatic skin subclass for interactive AJAX updates too.
-        if ($skin instanceof Automatic_Upgrader_Skin && !($skin instanceof WP_Ajax_Upgrader_Skin)
-            && (!self::background_consent_configured() || !self::background_preference_enabled())) {
-            return new WP_Error('pixel_update_manual_only', __('This Pixel update requires a manual installation.', 'wp-seed-pixel'));
-        }
+        $background = $skin instanceof Automatic_Upgrader_Skin && !($skin instanceof WP_Ajax_Upgrader_Skin);
+        if ($background && !self::background_allowed()) { return self::manual_only(); }
         $m = self::manifest(true);
         if (!$m || $package !== $m['package'] || !version_compare($m['version'], WP_SEED_PIXEL_VERSION, '>')
             || version_compare(PHP_VERSION, $m['requires_php'], '<')
@@ -292,6 +313,8 @@ final class WP_Seed_Pixel_Updater {
                 || !hash_equals($m['sha256'], hash_file('sha256', $file))) { return new WP_Error('pixel_update_integrity', __('Update package integrity check failed. Nothing was installed.', 'wp-seed-pixel')); }
             $ok = self::archive($file, $m);
             if (is_wp_error($ok)) { return $ok; }
+            // Carry native background context to upgrader_pre_install, which has no skin argument.
+            self::$background_package = $background;
             $accepted = true;
             return $file;
         } finally { if (!$accepted && is_file($file)) { unlink($file); } }
@@ -323,6 +346,7 @@ final class WP_Seed_Pixel_Updater {
     public static function complete($upgrader, $extra) {
         if (($extra['type'] ?? '') !== 'plugin' || ($extra['action'] ?? '') !== 'update'
             || (($extra['plugin'] ?? '') !== self::ID && !in_array(self::ID, $extra['plugins'] ?? array(), true))) { return; }
+        self::$background_package = false;
         self::release_lock();
         if (self::endpoint()) { delete_site_transient('wp_seed_pixel_update_' . substr(hash('sha256', self::endpoint()), 0, 24)); }
     }

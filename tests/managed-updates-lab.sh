@@ -15,6 +15,7 @@ deps=$(realpath "${2:?Path to extracted MariaDB and PHP dependencies}")
 zip=$(realpath "${3:?Path to approved WP Seed Pixel 0.8.0 ZIP}")
 repository=$(realpath "${4:?Path to the canonical local Git checkout}")
 project=$(cd "$(dirname "$0")/.." && pwd)
+candidate=${5:-}
 test "$(sha256sum "$zip" | cut -d' ' -f1)" = a9ca63e36c2ae260c5e2c7a6c74abb32ba926d4c07a7e54c274c18ddeb25aa69
 
 root=$(mktemp -d /tmp/pixel-managed.XXXXXXXX)
@@ -32,7 +33,13 @@ cp -a "$core/wp-admin" "$core/wp-includes" "$core/wp-load.php" "$core/wp-setting
 find "$core" -maxdepth 1 -type f -name 'wp-*.php' ! -name 'wp-config*' -exec cp -t "$root/wordpress" {} +
 cp "$zip" "$root/official.zip"
 
+if [[ -n "$candidate" ]]; then
+    cp "$candidate" "$root/candidate.zip"
+    cp "${6:?Path to the local managed manifest}" "$root/managed.json"
+fi
 python3 - "$root" "$project" <<'PY'
+import hashlib
+import json
 from pathlib import Path
 import sys
 from zipfile import ZIP_DEFLATED, ZipFile
@@ -41,6 +48,18 @@ root, project = map(Path, sys.argv[1:])
 plugin = root / "wordpress/wp-content/plugins/wp-seed-pixel"
 with ZipFile(root / "official.zip") as original:
     original.extractall(plugin.parent)
+if (root / "candidate.zip").exists():
+    manifest = json.loads((root / "managed.json").read_text())
+    assert manifest["version"] == "0.8.1"
+    assert hashlib.sha256((root / "candidate.zip").read_bytes()).hexdigest() == manifest["sha256"]
+    with ZipFile(root / "candidate.zip") as candidate, ZipFile(root / "future.zip", "w", ZIP_DEFLATED) as future:
+        for name in candidate.namelist():
+            data = candidate.read(name)
+            if name == "wp-seed-pixel/wp-seed-pixel.php":
+                assert data.count(b"0.8.1") == 4
+                data = data.replace(b"0.8.1", b"0.8.2")
+            future.writestr(name, data)
+    raise SystemExit(0)
 main = plugin / "wp-seed-pixel.php"
 main.write_bytes(main.read_bytes().replace(b"0.8.0", b"0.7.0"))
 (plugin / "includes/class-updater.php").write_bytes((project / "includes/class-updater.php").read_bytes())
@@ -88,6 +107,12 @@ test -S "$root/mysql.sock"
 ext="$deps/usr/lib/php/$(php -i | sed -n 's|^PHP Extension => ||p' | head -n1)"
 php=(php -d "extension=$ext/mysqlnd.so" -d "extension=$ext/mysqli.so" -d "extension=$ext/zip.so")
 printf 'Local lab retained at %s\n' "$root"
+if [[ -n "$candidate" ]]; then
+    for phase in seed install managed revoke rollback restored; do
+        "${php[@]}" "$project/tests/managed-release.php" "$phase" | tee "$root/release-$phase.json"
+    done
+    exit
+fi
 plugin="$root/wordpress/wp-content/plugins/wp-seed-pixel"
 for phase in bootstrap legacy consent manual; do
     if [[ "$phase" == legacy ]]; then
