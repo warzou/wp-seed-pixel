@@ -1,4 +1,20 @@
-# WP Seed Pixel 0.7.0
+# WP Seed Pixel
+
+**Stable release for manual installation: WP Seed Pixel 0.8.0.**
+[Release notes](https://github.com/warzou/wp-seed-pixel/releases/tag/v0.8.0) ·
+[Download the official ZIP](https://github.com/warzou/wp-seed-pixel/releases/download/v0.8.0/wp-seed-pixel-0.8.0.zip)
+
+SHA-256: `a9ca63e36c2ae260c5e2c7a6c74abb32ba926d4c07a7e54c274c18ddeb25aa69`
+
+WordPress 6.6 and PHP 8.1 are required. Verify the ZIP against the checksum,
+keep a verified copy of the installed plugin and its settings and recovery
+data, and let any active Pixel jobs finish. In WordPress, open **Plugins →
+Add New → Upload Plugin** and confirm replacement. To roll back, use the
+previous verified ZIP and confirm that Pixel is active and its data is intact.
+
+The WordPress feed used by older Pixel versions remains on 0.7.0. Moving it
+would also offer 0.8.0 to sites that have enabled background plugin updates.
+This announcement keeps 0.8.0 available for a deliberate manual installation.
 
 Version 0.7.0 adds verified migration evidence and independent-destination
 binding for supported recovery engines. Immutable source proofs and originals
