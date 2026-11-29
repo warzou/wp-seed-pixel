@@ -1,16 +1,42 @@
 # Verified WordPress updates
 
-From 0.5.1 the built-in stable source is:
-https://raw.githubusercontent.com/warzou/wp-seed-pixel/main/updates/stable.json.
-The stable manifest describes the exact official release ZIP and SHA-256.
-Verify the immutable asset before promoting its manifest on main.
+Released versions 0.5.1 through 0.8.0 use
+`updates/stable.json` as their built-in source. Keep that public feed on
+0.7.0. WordPress can apply an offer in the background if a site's preference
+or filter permits it. The old clients require an exact schema and a canonical
+ZIP URL. A new manifest field cannot give them a manual-only offer.
+
+## Managed channel for a future release
+
+Install the first release with this updater through a verified ZIP replacement.
+Its default source is `updates/managed.json` on the same repository and
+branch. There is no fallback from that source to the legacy feed. Explicit
+legacy overrides remain supported. The status of GitHub's Latest route
+does not select an offer for either feed.
+
+The native WordPress update row still offers a manual installation. Native
+background updates require both the site's explicit
+`WP_SEED_PIXEL_ALLOW_AUTOMATIC_UPDATES` setting set to boolean `true` in trusted
+configuration and Pixel selected in WordPress's automatic plugin updates.
+Pixel checks this at the automatic decision and again before downloading in
+WordPress's background installer. It cannot constrain code with full control
+of the site's PHP runtime or a separate deployment tool.
+
+Publish the immutable GitHub release and verify the served ZIP and checksum.
+Then update only the managed manifest with the exact ZIP, release date, and
+WordPress and PHP requirements. Announce the ZIP separately in the README.
+Never advance the legacy manifest as part of this procedure. To withdraw an
+offer, revert the managed manifest commit and verify the remote content.
+Clients may have a cached offer for up to six hours, but refresh the manifest
+before downloading. An already updated site rolls back using the previous
+verified ZIP and its targeted checkpoint, without uninstalling Pixel.
 
 Optional `WP_SEED_PIXEL_UPDATE_MANIFEST` in the site's trusted configuration
 replaces the built-in source completely. Empty/invalid overrides disable updates.
 Do not put credentials in it. No request parameter can override this constant.
 Private overrides require HTTPS manifest/ZIP/notes on the same host, without
-credentials, query, fragment or redirects. Stable only accepts the exact
-built-in endpoint and final X.Y.Z, with repository-bound URLs:
+credentials, query, fragment or redirects. Stable accepts only the two
+repository-bound feed URLs above and final X.Y.Z, with repository-bound URLs:
 https://github.com/warzou/wp-seed-pixel/releases/download/vX.Y.Z/wp-seed-pixel-X.Y.Z.zip
 https://github.com/warzou/wp-seed-pixel/releases/tag/vX.Y.Z
 ZIP validation requires PHP ZipArchive.
@@ -86,34 +112,20 @@ media. A local transport-fixture E2E
 PASS does not certify an unpublished remote distribution endpoint. Endpoint
 publication is a separate owner gate.
 
-## Bootstrap and main promotion
+## Historical bootstrap from 0.5.0
 
 Published 0.5.0 does not support stable channel or GitHub asset redirects.
 Install verified 0.5.1 through native ZIP replacement, or use its existing
 approved same-host private feed. Do not imply that publishing stable.json
 alone upgrades an unmodified 0.5.0.
 
-Base: released 22ab28b00eedb26af73d80be3fe61cb5ac036283, not stale main.
-Observed main: 3da4435591488e6089b827c7b581c706e1e4a034, behind three
-commits / ahead zero. Recheck remote ancestry and divergence before promotion.
-After explicit publication authorization only, fetch and verify exact refs,
-then use a fast-forward-only transition, never force:
-
-```text
-git fetch origin
-git merge-base --is-ancestor origin/main 22ab28b00eedb26af73d80be3fe61cb5ac036283
-git switch main
-git merge --ff-only codex/github-stable-updater
-git push origin main
-```
-
-This brings main to the entire release line. The approved
-0.5.1 commit must descend from that exact base. Publish/verify its immutable
-asset and checksum before publishing stable.json with the real 0.5.1 hash.
-Never add a metadata-only commit to the stale main tree. No commands in this
-plan are executed by local certification alone.
-
 References:
+
+Run `bash tests/managed-updates-lab.sh <wordpress-core> <extracted-runtime> <approved-0.8.0-zip> <local-pixel-repository>`
+to verify the legacy and managed decisions using WordPress in a disposable
+network namespace. The test uses the released 0.7.0 updater and a synthetic
+older client with the managed updater. The HTTP responses are fixtures and
+the 0.8.0 package is the exact official ZIP.
 
 Local reproducibility: tests/updater-lab.sh prepares extracted WSL dependencies
 without installing host packages or exposing a database TCP port. Keep its db
