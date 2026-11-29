@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "slug": "wp-seed-pixel",
+  "channel": "stable",
+  "version": "0.8.1",
+  "requires": "6.6",
+  "tested": "7.1",
+  "requires_php": "8.1",
+  "package": "https://github.com/warzou/wp-seed-pixel/releases/download/v0.8.1/wp-seed-pixel-0.8.1.zip",
+  "sha256": "09aa91ac4058870a909746e43b73721f90ee44a7d10861a436a35ac0c8a0424b",
+  "released": "2026-11-29",
+  "notes_url": "https://github.com/warzou/wp-seed-pixel/releases/tag/v0.8.1"
+}
